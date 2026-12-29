@@ -1,36 +1,32 @@
+# Fruit Grading Backend
 
----
-# Fruit Grading System — Backend
+FastAPI inference server for multi-task fruit classification and quality grading using an ensemble of three PyTorch/`timm` models.
 
-FastAPI backend for fruit classification and quality grading using deep learning.
+## Models
 
-## Features
+- **EfficientNet-B0** (`models/efficientnet_model.pth`)
+- **ConvNeXt-Tiny** (`models/convnext_model.pth`)
+- **Swin-Tiny** (`models/swin_model.pth`)
 
-- Fruit image classification
-- Quality grading
-- EfficientNet + ConvNeXt + Swin Transformer ensemble
-- Confidence and entropy analysis
-- Unknown Fruit filtering
-- REST API
-- Swagger documentation
+Each model predicts:
+- **Fruit class (8 classes):** Apple, Banana, Grape, Guava, Lime, Mango, Orange, Pomegranate
+- **Quality grade (3 classes):** `good`, `bad`, `mixed`
 
-## Tech Stack
+To stay within Render's 512 MB CPU memory limit, models are loaded sequentially one at a time using `mmap=True` + `assign=True`, serialized with a `threading.Lock`, and released immediately after inference.
 
-- Python
-- FastAPI
-- PyTorch
-- timm
-- Torchvision
-- NumPy
-- Pillow
-- Scikit-learn
-
-## Supported Fruits
-
-Apple, Banana, Grape, Guava, Lime, Mango, Orange and Pomegranate.
-
-## Run Locally
+## Local Setup
 
 ```bash
+python -m venv venv
+venv\Scripts\activate
 pip install -r requirements.txt
-uvicorn app:app --reload --host 0.0.0.0 --port 8000
+uvicorn app:app --reload
+```
+
+The API will be available at `http://localhost:8000` (interactive docs at `/docs`).
+
+## Endpoints
+
+- `GET /` — Service status message
+- `GET /health` — Health check (`{"status": "ok"}`)
+- `POST /predict` — Multipart image upload (`file`, max 10 MB). Returns ensemble prediction, quality grade, confidence scores, entropy, model agreement, and per-model breakdown.

@@ -72,6 +72,9 @@ def health():
     }
 
 
+MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10 MB
+
+
 # ============================================================
 # PREDICTION
 # ============================================================
@@ -100,12 +103,18 @@ async def predict(
 
     try:
 
-        image_data = await file.read()
+        image_data = await file.read(MAX_IMAGE_SIZE + 1)
 
         if not image_data:
             raise HTTPException(
                 status_code=400,
                 detail="The uploaded image is empty.",
+            )
+
+        if len(image_data) > MAX_IMAGE_SIZE:
+            raise HTTPException(
+                status_code=413,
+                detail="Image size must be less than 10 MB.",
             )
 
         image = Image.open(

@@ -8,6 +8,7 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 
 import gc
+import threading
 import time
 from pathlib import Path
 
@@ -71,10 +72,17 @@ MODEL_ARCHITECTURES = {
 # PREDICTION SETTINGS
 # ============================================================
 
-ENTROPY_THRESHOLD = 2.2
+# Maximum Shannon entropy for 8 fruit classes is ln(8) ≈ 2.0794.
+# These models output relatively soft probabilities (e.g. ~1.57 entropy
+# even on a clear Apple), so keep this high enough not to reject valid fruit.
+ENTROPY_THRESHOLD = 1.9
 
 # Confidence is stored as percentage.
 MIN_CONFIDENCE = 50.0
+
+# Serialize inference so concurrent requests do not load multiple
+# models into memory at the same time on a 512 MB CPU service.
+_inference_lock = threading.Lock()
 
 
 # ============================================================
@@ -110,6 +118,8 @@ print("Models directory:", MODELS_DIR)
 # IMAGE TRANSFORMATION
 # ============================================================
 
+# Confirmed: models were trained with Resize + ToTensor() only
+# (adding ImageNet Normalize breaks EfficientNet predictions).
 transform = transforms.Compose([
     transforms.Resize((IMG_SIZE, IMG_SIZE)),
     transforms.ToTensor()
@@ -163,58 +173,6 @@ class MultiTaskModel(nn.Module):
         quality_logits = self.quality_head(features)
 
         return fruit_logits, quality_logits
-
-
-# ============================================================
-# LOAD STATE DICT
-# ============================================================
-
-def load_state_dict(model_path):
-
-    if not model_path.exists():
-
-        raise FileNotFoundError(
-            f"Model file not found: {model_path}"
-        )
-
-    print(f"Loading weights: {model_path}")
-
-    # The model files are trusted files created by you.
-    # weights_only=False is required for checkpoints saved
-    # in the format used by your trained models.
-    checkpoint = torch.load(
-        model_path,
-        map_location="cpu",
-        weights_only=False
-    )
-
-    # Handle common checkpoint formats
-    if isinstance(checkpoint, dict):
-
-        if "state_dict" in checkpoint:
-            state_dict = checkpoint["state_dict"]
-
-        elif "model_state_dict" in checkpoint:
-            state_dict = checkpoint["model_state_dict"]
-
-        else:
-            state_dict = checkpoint
-
-    else:
-
-        state_dict = checkpoint
-
-    # Remove possible DataParallel prefix
-    cleaned_state_dict = {}
-
-    for key, value in state_dict.items():
-
-        if key.startswith("module."):
-            key = key[7:]
-
-        cleaned_state_dict[key] = value
-
-    return cleaned_state_dict
 
 
 # ============================================================
@@ -839,10 +797,11 @@ def predict_image(image: Image.Image):
     )
 
 
-    # Ensemble prediction
-    result = ensemble_predict(
-        image_tensor
-    )
+    # Ensemble prediction (serialized to prevent concurrent OOM)
+    with _inference_lock:
+        result = ensemble_predict(
+            image_tensor
+        )
 
 
     # Cleanup input tensor
